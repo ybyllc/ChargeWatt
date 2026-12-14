@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <img src="artwork/menu-bar.png" width="800" alt="实机菜单栏局部截图，白色的 31W 紧邻系统电池图标左侧">
-  <br><sub>实机截图局部放大 · 此刻电池接收约 31 W</sub>
+  <img src="artwork/menu-bar.png" width="800" alt="ChargeWatt 菜单栏显示示意图，白色的 31W 紧邻系统电池图标左侧">
+  <br><sub>菜单栏显示示意图 · 图中电池充电功率约为 31 W</sub>
 </p>
 
 ## 功能
