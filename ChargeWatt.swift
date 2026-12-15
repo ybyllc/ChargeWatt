@@ -15,12 +15,14 @@ func readBattery() -> Properties {
 
 struct Reading {
     let data: Properties
+    var externalPower: Bool { data["ExternalConnected"] as? Bool == true }
     var charging: Bool {
-        data["IsCharging"] as? Bool == true && data["ExternalConnected"] as? Bool != false
+        data["IsCharging"] as? Bool == true && externalPower
             && data["BatteryInstalled"] as? Bool != false && data["FullyCharged"] as? Bool != true
     }
+    var fullyCharged: Bool { data["FullyCharged"] as? Bool == true }
     func number(_ key: String) -> Int? { (data[key] as? NSNumber).map { Int($0.int32Value) } }
-    var watts: Double? {
+    var batteryWatts: Double? {
         guard charging else { return nil }
         if let mv = number("Voltage"), (1000...30000).contains(mv),
            let ma = number("InstantAmperage"), (1...30000).contains(ma) {
@@ -34,23 +36,42 @@ struct Reading {
         }
         return nil
     }
+    var inputWatts: Double? {
+        guard externalPower else { return nil }
+        if let telemetry = data["PowerTelemetryData"] as? Properties,
+           let mw = telemetry["SystemPowerIn"] as? Int, (0...500000).contains(mw) {
+            return Double(mw) / 1000
+        }
+        if let telemetry = data["PowerTelemetryData"] as? Properties,
+           let load = telemetry["SystemLoad"] as? Int, (0...500000).contains(load) {
+            return Double(load) / 1000 + (charging ? (batteryWatts ?? 0) : 0)
+        }
+        return nil
+    }
     var title: String {
-        guard let w = watts else { return "— W" }
+        guard externalPower else { return "" }
+        guard let w = inputWatts else { return "— W" }
         if w < 0.05 { return "<0.1W" }
         return w < 1 ? String(format: "%.1fW", w) : String(format: "%.0fW", w)
     }
     var lines: [String] {
-        var result = ["电池充电  " + (watts.map { $0 < 0.05 ? "<0.1 W" : String(format: "%.1f W", $0) } ?? "—")]
+        guard externalPower else { return [] }
+        let input = inputWatts.map {
+            $0 < 0.05 ? "<0.1 W" : String(format: "%.1f W", $0)
+        } ?? "—"
+        var result = ["充电器输入  " + input]
         if let current = number("CurrentCapacity"), let max = number("MaxCapacity"),
            max > 0, (0...max).contains(current) {
-            result.append("电量  \(current * 100 / max)%")
+            let state = charging ? "充电中" : (fullyCharged ? "已充满" : "未充电")
+            result.append("电量  \(current * 100 / max)% · \(state)")
         }
-        if let minutes = number("AvgTimeToFull") ?? number("TimeRemaining"), (1...1440).contains(minutes) {
-            result.append("约 \(minutes) 分钟充满")
-        }
-        if let telemetry = data["PowerTelemetryData"] as? Properties,
-           let mw = telemetry["SystemPowerIn"] as? Int, (1...500000).contains(mw) {
-            result.append(String(format: "整机输入  %.1f W", Double(mw) / 1000))
+        if charging {
+            if let battery = batteryWatts {
+                result.append("电池充入  " + (battery < 0.05 ? "<0.1 W" : String(format: "%.1f W", battery)))
+            }
+            if let minutes = number("AvgTimeToFull") ?? number("TimeRemaining"), (1...1440).contains(minutes) {
+                result.append("约 \(minutes) 分钟充满")
+            }
         }
         return result
     }
@@ -86,9 +107,11 @@ enum Position {
 
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var preview: Int?
+    var previewCharging = false
     var item: NSStatusItem?
     var timer: Timer?
     var source: CFRunLoopSource?
+    var shown: Reading?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         source = IOPSNotificationCreateRunLoopSource({ context in
@@ -119,19 +142,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let preview {
             if preview == 0 { return Reading(data: [:]) }
             if preview > 0 {
-                data["IsCharging"] = true
-                data["BatteryInstalled"] = true
-                data["FullyCharged"] = false
                 data["ExternalConnected"] = true
-                data["Voltage"] = 10000
-                data["InstantAmperage"] = preview * 100
+                data["BatteryInstalled"] = true
+                data["IsCharging"] = previewCharging
+                data["FullyCharged"] = false
+                data["CurrentCapacity"] = 90
+                data["MaxCapacity"] = 100
+                if previewCharging {
+                    data["Voltage"] = 12000
+                    data["InstantAmperage"] = 3500
+                    data["AvgTimeToFull"] = 60
+                }
+                data["PowerTelemetryData"] = ["SystemPowerIn": preview * 1000]
             }
         }
         return Reading(data: data)
     }
     func refresh() { update(currentReading()) }
     func update(_ reading: Reading) {
-        guard reading.charging else {
+        shown = reading
+        guard reading.externalPower else {
             timer?.invalidate()
             timer = nil
             if let item {
@@ -149,6 +179,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Position.seed(.standard)
             let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             status.autosaveName = Position.name
+            if let button = status.button {
+                let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                let image = NSImage(systemSymbolName: "powerplug.fill", accessibilityDescription: "充电器输入")?
+                    .withSymbolConfiguration(configuration)
+                image?.isTemplate = true
+                button.image = image
+                button.imagePosition = .imageLeading
+                button.imageHugsTitle = true
+            }
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.delegate = self
@@ -166,14 +205,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .foregroundColor: NSColor.labelColor,
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         ])
-        let width = ceil(text.size().width) + 1
+        let imageWidth = button.image?.size.width ?? 0
+        let width = ceil(imageWidth + text.size().width) + 1
         if item.length != width { item.length = width }
         button.attributedTitle = text
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        for line in currentReading().lines {
+        for line in (shown ?? currentReading()).lines {
             menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = true
         }
         menu.addItem(.separator())
@@ -199,6 +239,7 @@ if let index = args.firstIndex(of: "--preview") {
     guard let watts = value == "live" ? -1 : Int(value), (0...300).contains(watts) || value == "live"
         else { exit(2) }
     controller.preview = watts
+    controller.previewCharging = args.contains("--preview-charging")
 } else if CommandLine.arguments.contains("--login-on") { try Login.set(true); exit(0) }
 else if CommandLine.arguments.contains("--login-off") { try Login.set(false); exit(0) }
 let app = NSApplication.shared
@@ -211,39 +252,91 @@ if CommandLine.arguments.contains("--check") {
     Position.seed(defaults)
     precondition(defaults.integer(forKey: Position.key) == 375)
     defaults.removePersistentDomain(forName: suite)
-    let sample: Properties = ["IsCharging": true, "Voltage": 12000, "InstantAmperage": 3500]
-    controller.update(Reading(data: sample))
+    let idle: Properties = [
+        "ExternalConnected": true, "BatteryInstalled": true,
+        "IsCharging": false, "FullyCharged": false,
+        "CurrentCapacity": 90, "MaxCapacity": 100,
+        "PowerTelemetryData": ["SystemPowerIn": 13400]
+    ]
+    controller.update(Reading(data: idle))
     let title = controller.item!.button!.attributedTitle
-    precondition(title.string == "42W" && controller.timer?.isValid == true)
+    precondition(title.string == "13W" && controller.timer?.isValid == true)
     precondition(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
-    precondition(controller.item?.length == ceil(title.size().width) + 1)
+    let button = controller.item!.button!
+    let image = button.image!
+    precondition(image.isTemplate)
+    precondition(button.imagePosition == .imageLeading)
+    precondition(button.imageHugsTitle)
+    precondition(controller.item?.length == ceil(image.size.width + title.size().width) + 1)
     precondition(controller.item?.autosaveName == Position.name)
     let menu = controller.item!.menu!
     controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first?.title == "充电器输入  13.4 W")
+    precondition(menu.items.contains { $0.title == "电量  90% · 未充电" })
+    precondition(!menu.items.contains { $0.title.hasPrefix("电池充入") })
     precondition(!menu.autoenablesItems && menu.items.filter { $0.action != nil }.count == 2)
     precondition(menu.items.first?.isEnabled == true && menu.items.first?.action == nil)
-    var fallback = sample
-    fallback["PowerTelemetryData"] = ["BatteryPower": 32500]
-    fallback["BatteryData"] = ["BatteryPower": 31000]
-    precondition(Reading(data: fallback).watts == 42)
-    for current: Int? in [0, -10, nil] {
-        fallback["InstantAmperage"] = current
-        precondition(Reading(data: fallback).watts == 32.5)
-    }
-    fallback["PowerTelemetryData"] = ["BatteryPower": 0]
-    precondition(Reading(data: fallback).watts == 31)
-    fallback["BatteryData"] = ["BatteryPower": -5]
-    precondition(Reading(data: fallback).title == "— W")
-    for state: Properties in [[:], ["IsCharging": false], ["IsCharging": true, "FullyCharged": true]] {
-        controller.update(Reading(data: sample))
-        precondition(controller.item?.button?.attributedTitle.string == "42W")
+
+    var charging = idle
+    charging["IsCharging"] = true
+    charging["Voltage"] = 12000
+    charging["InstantAmperage"] = 3500
+    charging["AvgTimeToFull"] = 60
+    charging["PowerTelemetryData"] = ["SystemPowerIn": 55000]
+    precondition(Reading(data: charging).batteryWatts == 42)
+    precondition(Reading(data: charging).inputWatts == 55)
+    controller.update(Reading(data: charging))
+    precondition(controller.item?.button?.attributedTitle.string == "55W")
+    controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first?.title == "充电器输入  55.0 W")
+    precondition(menu.items.contains { $0.title == "电池充入  42.0 W" })
+    precondition(menu.items.contains { $0.title == "约 60 分钟充满" })
+
+    var full = idle
+    full["FullyCharged"] = true
+    full["PowerTelemetryData"] = ["SystemPowerIn": 8000]
+    controller.update(Reading(data: full))
+    precondition(controller.item?.button?.attributedTitle.string == "8W")
+    controller.menuNeedsUpdate(menu)
+    precondition(menu.items.contains { $0.title == "电量  90% · 已充满" })
+    precondition(!menu.items.contains { $0.title.hasPrefix("电池充入") })
+
+    let inputFallback: [String: Any] = [
+        "ExternalConnected": true, "IsCharging": true, "BatteryInstalled": true,
+        "Voltage": 12000, "InstantAmperage": 3500,
+        "PowerTelemetryData": ["SystemLoad": 13000]
+    ]
+    precondition(Reading(data: inputFallback).inputWatts == 55)
+    var idleFallback = inputFallback
+    idleFallback["IsCharging"] = false
+    idleFallback["Voltage"] = 12000
+    idleFallback["InstantAmperage"] = 3500
+    precondition(Reading(data: idleFallback).inputWatts == 13)
+    idleFallback["PowerTelemetryData"] = ["SystemPowerIn": -1, "SystemLoad": 9000]
+    precondition(Reading(data: idleFallback).inputWatts == 9)
+    precondition(Reading(data: idleFallback).title == "9W")
+    var batteryFallback = inputFallback
+    batteryFallback["PowerTelemetryData"] = ["BatteryPower": 32500]
+    batteryFallback["BatteryData"] = ["BatteryPower": 31000]
+    batteryFallback["InstantAmperage"] = 0
+    precondition(Reading(data: batteryFallback).batteryWatts == 32.5)
+    batteryFallback["PowerTelemetryData"] = ["BatteryPower": 0]
+    precondition(Reading(data: batteryFallback).batteryWatts == 31)
+    batteryFallback["BatteryData"] = ["BatteryPower": -5]
+    precondition(Reading(data: batteryFallback).batteryWatts == nil)
+    precondition(Reading(data: ["ExternalConnected": true]).title == "— W")
+
+    for state: Properties in [[:], ["ExternalConnected": false],
+                              ["ExternalConnected": false, "IsCharging": true]] {
+        controller.update(Reading(data: idle))
+        precondition(controller.item?.button?.attributedTitle.string == "13W")
         controller.update(Reading(data: state))
         precondition(controller.item == nil && controller.timer == nil)
     }
     let live = Reading(data: readBattery())
     controller.refresh()
-    print("模拟测试通过", live.number("Voltage") ?? 0, "mV", live.number("InstantAmperage") ?? 0,
-          "mA", live.lines, "菜单栏", controller.item?.button?.attributedTitle.string ?? "隐藏")
+    print("模拟测试通过", live.title, live.lines,
+          "菜单栏", controller.item?.button?.attributedTitle.string ?? "隐藏")
     exit(0)
 }
 app.delegate = controller
