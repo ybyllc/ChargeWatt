@@ -33,9 +33,13 @@
 
 ## 快速安装
 
-需要 macOS 13 或更高版本，以及 Apple 命令行开发工具。若尚未安装，先运行 `xcode-select --install`。目前只提供源码，暂无预编译 Release。
+当前版本 **v1.3.1** 提供 Apple Silicon（arm64）DMG，要求 macOS 13 或更高版本。
 
-在已登录桌面的 Mac 上打开终端，运行以下命令。
+1. 从 [GitHub Release 下载 ChargeWatt-1.3.1.dmg](https://github.com/ybyllc/ChargeWatt/releases/download/v1.3.1/ChargeWatt-1.3.1.dmg)。
+2. 打开 DMG，将 `ChargeWatt.app` 拖入 `Applications`。
+3. 从「应用程序」打开 ChargeWatt。应用使用本地 ad-hoc 签名；若首次打开时提示无法验证开发者，确认下载来源可信后，可在 Finder 中右键点应用并选择「打开」，再在「系统设置 → 隐私与安全性 → 安全性」中允许打开。也可在确认来源后使用 `xattr -dr com.apple.quarantine /Applications/ChargeWatt.app` 移除下载隔离属性后再打开。
+
+也可以从源码构建。此方式需要 Apple 命令行开发工具；若尚未安装，先运行 `xcode-select --install`。在已登录桌面的 Mac 上打开终端，运行以下命令。
 
 ```sh
 git clone https://github.com/ybyllc/ChargeWatt.git
