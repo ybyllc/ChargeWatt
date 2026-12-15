@@ -94,7 +94,7 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 
 ### 本机实测
 
-**当前版本（1.3，默认无图标）单独复测** · macOS 27.3、Apple Silicon，真实接电充电状态，连续 60 秒：累计 CPU 时间从 `0:00.10` 增加到 `0:00.14`，即 **+0.04 秒**，平均约占单核 **0.067%**；`ps` RSS 从 **35,536 KiB** 变为 **29,536 KiB**（约 **34.7–28.8 MiB**）。测试期间使用 `caffeinate` 防止休眠，进程始终只有 1 个。
+**当前版本（1.3.1，默认无图标）单独复测** · macOS 27.3、Apple Silicon，真实接电未充电状态，连续 60 秒：累计 CPU 时间从 `0:00.11` 增加到 `0:00.15`，即 **+0.04 秒**，平均约占单核 **0.067%**；`ps` RSS 从 **30,064 KiB** 变为 **15,872 KiB**（约 **29.4–15.5 MiB**）。测试期间使用 `caffeinate` 防止休眠，进程始终只有 1 个。
 
 下表来自较早一次 **60 秒同步采样**。当时运行的是 ChargeWatt 早期原生标题版，Stats 合计包含主进程和 WidgetsExtension。
 
@@ -175,9 +175,9 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 </details>
 
 <details>
-<summary><b>为什么读数偶尔变成「<0.1W」或「— W」？</b></summary>
+<summary><b>为什么读数偶尔变成「0W」或「— W」？</b></summary>
 
-系统刚唤醒或显示器熄灭时，遥测可能短暂报告 0 或缺失。小于 0.05 W 显示「<0.1W」；连回退字段也拿不到时显示「— W」。给几秒钟或点亮屏幕后会恢复。
+系统刚唤醒或显示器熄灭时，遥测可能短暂报告 0 或缺失。低于 0.05 W 直接显示「0W」，菜单详情统一显示「0.0 W」；连回退字段也拿不到时显示「— W」。给几秒钟或点亮屏幕后会恢复。
 
 </details>
 

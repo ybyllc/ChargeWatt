@@ -51,12 +51,12 @@ struct Reading {
     var title: String {
         guard externalPower else { return "" }
         guard let w = inputWatts else { return "— W" }
-        if w < 0.05 { return "<0.1W" }
+        if w < 0.05 { return "0W" }
         return w < 1 ? String(format: "%.1fW", w) : String(format: "%.0fW", w)
     }
     static func formatWatts(_ watts: Double?) -> String {
         guard let watts else { return "—" }
-        return watts < 0.05 ? "<0.1 W" : String(format: "%.1f W", watts)
+        return watts < 0.05 ? "0.0 W" : String(format: "%.1f W", watts)
     }
     func lines(peak: Double? = nil) -> [String] {
         guard externalPower else { return [] }
@@ -71,7 +71,7 @@ struct Reading {
         }
         if charging {
             if let battery = batteryWatts {
-                result.append("电池充入  " + (battery < 0.05 ? "<0.1 W" : String(format: "%.1f W", battery)))
+                result.append("电池充入  " + Self.formatWatts(battery))
             }
             if let minutes = number("AvgTimeToFull") ?? number("TimeRemaining"), (1...1440).contains(minutes) {
                 result.append("约 \(minutes) 分钟充满")
@@ -458,7 +458,18 @@ if CommandLine.arguments.contains("--check") {
     precondition(Reading(data: batteryFallback).batteryWatts == nil)
     precondition(Reading(data: ["ExternalConnected": true]).title == "— W")
     precondition(Reading.formatWatts(nil) == "—")
-    precondition(Reading.formatWatts(0.02) == "<0.1 W")
+    precondition(Reading.formatWatts(0.02) == "0.0 W")
+    var tiny = idle
+    tiny["PowerTelemetryData"] = ["SystemPowerIn": 20]
+    precondition(Reading(data: tiny).title == "0W")
+    var tinyCharging = charging
+    tinyCharging["Voltage"] = 1000
+    tinyCharging["InstantAmperage"] = 1
+    tinyCharging["PowerTelemetryData"] = ["SystemPowerIn": 20]
+    let tinyLines = Reading(data: tinyCharging).lines(peak: 0.02)
+    precondition(tinyLines.contains { $0 == "充电器输入  0.0 W" })
+    precondition(tinyLines.contains { $0 == "本次最高输入  0.0 W" })
+    precondition(tinyLines.contains { $0 == "电池充入  0.0 W" })
 
     controller.update(Reading(data: [:]))
     precondition(!controller.sessionActive && controller.sessionPeak == nil)
