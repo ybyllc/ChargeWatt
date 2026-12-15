@@ -54,12 +54,16 @@ struct Reading {
         if w < 0.05 { return "<0.1W" }
         return w < 1 ? String(format: "%.1fW", w) : String(format: "%.0fW", w)
     }
-    var lines: [String] {
+    static func formatWatts(_ watts: Double?) -> String {
+        guard let watts else { return "—" }
+        return watts < 0.05 ? "<0.1 W" : String(format: "%.1f W", watts)
+    }
+    func lines(peak: Double? = nil) -> [String] {
         guard externalPower else { return [] }
-        let input = inputWatts.map {
-            $0 < 0.05 ? "<0.1 W" : String(format: "%.1f W", $0)
-        } ?? "—"
-        var result = ["充电器输入  " + input]
+        var result = [
+            "充电器输入  " + Self.formatWatts(inputWatts),
+            "本次最高输入  " + Self.formatWatts(peak)
+        ]
         if let current = number("CurrentCapacity"), let max = number("MaxCapacity"),
            max > 0, (0...max).contains(current) {
             let state = charging ? "充电中" : (fullyCharged ? "已充满" : "未充电")
@@ -109,14 +113,23 @@ enum Appearance {
     static let showPlugIcon = "ShowPlugIcon"
 }
 
+enum Session {
+    static let active = "SessionActive"
+    static let peakWatts = "SessionPeakWatts"
+}
+
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let defaults: UserDefaults
     var preview: Int?
     var previewCharging = false
+    var previewPeak: Int?
     var item: NSStatusItem?
     var timer: Timer?
     var source: CFRunLoopSource?
     var shown: Reading?
+    var sessionActive = false
+    var sessionPeak: Double?
+    var restoredSession = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -181,7 +194,49 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         image?.isTemplate = true
         return image
     }
+    func restoreSessionIfNeeded() {
+        guard !restoredSession else { return }
+        restoredSession = true
+        guard preview == nil else { return }
+        sessionActive = defaults.bool(forKey: Session.active)
+        sessionPeak = defaults.object(forKey: Session.peakWatts) as? Double
+        if !sessionActive { sessionPeak = nil }
+    }
+    func persistSession() {
+        guard preview == nil else { return }
+        defaults.set(sessionActive, forKey: Session.active)
+        if let sessionPeak {
+            defaults.set(sessionPeak, forKey: Session.peakWatts)
+        } else {
+            defaults.removeObject(forKey: Session.peakWatts)
+        }
+    }
+    func updateSession(_ reading: Reading) {
+        restoreSessionIfNeeded()
+        guard reading.externalPower else {
+            let hadSession = sessionActive || sessionPeak != nil
+                || defaults.bool(forKey: Session.active)
+                || defaults.object(forKey: Session.peakWatts) != nil
+            sessionActive = false
+            sessionPeak = nil
+            if hadSession { persistSession() }
+            return
+        }
+        if !sessionActive {
+            sessionActive = true
+            sessionPeak = reading.inputWatts
+            persistSession()
+        } else if let watts = reading.inputWatts,
+                  sessionPeak == nil || watts > sessionPeak! {
+            sessionPeak = watts
+            persistSession()
+        }
+        if let previewPeak, preview != nil {
+            sessionPeak = max(sessionPeak ?? 0, Double(previewPeak))
+        }
+    }
     func update(_ reading: Reading, forceAppearance: Bool = false) {
+        updateSession(reading)
         shown = reading
         guard reading.externalPower else {
             timer?.invalidate()
@@ -231,7 +286,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        for line in (shown ?? currentReading()).lines {
+        let reading = shown ?? currentReading()
+        for line in reading.lines(peak: sessionPeak) {
             menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = true
         }
         menu.addItem(.separator())
@@ -268,7 +324,13 @@ if let index = args.firstIndex(of: "--preview") {
         else { exit(2) }
     controller.preview = watts
     controller.previewCharging = args.contains("--preview-charging")
-} else if CommandLine.arguments.contains("--login-on") { try Login.set(true); exit(0) }
+}
+if let peakIndex = args.firstIndex(of: "--preview-peak") {
+    guard args.indices.contains(peakIndex + 1),
+          let peak = Int(args[peakIndex + 1]), (0...300).contains(peak) else { exit(2) }
+    controller.previewPeak = peak
+}
+if CommandLine.arguments.contains("--login-on") { try Login.set(true); exit(0) }
 else if CommandLine.arguments.contains("--login-off") { try Login.set(false); exit(0) }
 let app = NSApplication.shared
 if CommandLine.arguments.contains("--check") {
@@ -287,6 +349,7 @@ if CommandLine.arguments.contains("--check") {
         "PowerTelemetryData": ["SystemPowerIn": 13400]
     ]
     controller.update(Reading(data: idle))
+    precondition(controller.sessionActive && controller.sessionPeak == 13.4)
     let title = controller.item!.button!.attributedTitle
     precondition(title.string == "13W" && controller.timer?.isValid == true)
     precondition(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
@@ -297,6 +360,7 @@ if CommandLine.arguments.contains("--check") {
     let menu = controller.item!.menu!
     controller.menuNeedsUpdate(menu)
     precondition(menu.items.first?.title == "充电器输入  13.4 W")
+    precondition(menu.items.contains { $0.title == "本次最高输入  13.4 W" })
     precondition(menu.items.contains { $0.title == "电量  90% · 未充电" })
     precondition(!menu.items.contains { $0.title.hasPrefix("电池充入") })
     precondition(!menu.autoenablesItems && menu.items.filter { $0.action != nil }.count == 3)
@@ -333,8 +397,10 @@ if CommandLine.arguments.contains("--check") {
     precondition(Reading(data: charging).inputWatts == 55)
     controller.update(Reading(data: charging))
     precondition(controller.item?.button?.attributedTitle.string == "55W")
+    precondition(controller.sessionPeak == 55)
     controller.menuNeedsUpdate(menu)
     precondition(menu.items.first?.title == "充电器输入  55.0 W")
+    precondition(menu.items.contains { $0.title == "本次最高输入  55.0 W" })
     precondition(menu.items.contains { $0.title == "电池充入  42.0 W" })
     precondition(menu.items.contains { $0.title == "约 60 分钟充满" })
 
@@ -343,9 +409,22 @@ if CommandLine.arguments.contains("--check") {
     full["PowerTelemetryData"] = ["SystemPowerIn": 8000]
     controller.update(Reading(data: full))
     precondition(controller.item?.button?.attributedTitle.string == "8W")
+    precondition(controller.sessionPeak == 55)
     controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first?.title == "充电器输入  8.0 W")
+    precondition(menu.items.contains { $0.title == "本次最高输入  55.0 W" })
     precondition(menu.items.contains { $0.title == "电量  90% · 已充满" })
     precondition(!menu.items.contains { $0.title.hasPrefix("电池充入") })
+
+    // Simulate an app restart while external power remains connected.
+    controller.timer?.invalidate()
+    if let item = controller.item { NSStatusBar.system.removeStatusItem(item) }
+    controller = Controller(defaults: defaults)
+    controller.update(Reading(data: full))
+    precondition(controller.sessionActive && controller.sessionPeak == 55)
+    let restartedMenu = controller.item!.menu!
+    controller.menuNeedsUpdate(restartedMenu)
+    precondition(restartedMenu.items.contains { $0.title == "本次最高输入  55.0 W" })
 
     let inputFallback: [String: Any] = [
         "ExternalConnected": true, "IsCharging": true, "BatteryInstalled": true,
@@ -353,6 +432,13 @@ if CommandLine.arguments.contains("--check") {
         "PowerTelemetryData": ["SystemLoad": 13000]
     ]
     precondition(Reading(data: inputFallback).inputWatts == 55)
+    controller.update(Reading(data: inputFallback))
+    precondition(controller.sessionPeak == 55)
+    var higherFallback = inputFallback
+    higherFallback["PowerTelemetryData"] = ["SystemLoad": 18000]
+    precondition(Reading(data: higherFallback).inputWatts == 60)
+    controller.update(Reading(data: higherFallback))
+    precondition(controller.sessionPeak == 60)
     var idleFallback = inputFallback
     idleFallback["IsCharging"] = false
     idleFallback["Voltage"] = 12000
@@ -371,6 +457,25 @@ if CommandLine.arguments.contains("--check") {
     batteryFallback["BatteryData"] = ["BatteryPower": -5]
     precondition(Reading(data: batteryFallback).batteryWatts == nil)
     precondition(Reading(data: ["ExternalConnected": true]).title == "— W")
+    precondition(Reading.formatWatts(nil) == "—")
+    precondition(Reading.formatWatts(0.02) == "<0.1 W")
+
+    controller.update(Reading(data: [:]))
+    precondition(!controller.sessionActive && controller.sessionPeak == nil)
+    precondition(!defaults.bool(forKey: Session.active))
+    precondition(defaults.object(forKey: Session.peakWatts) == nil)
+    controller.update(Reading(data: ["ExternalConnected": true]))
+    precondition(controller.sessionActive && controller.sessionPeak == nil)
+    let noInputMenu = controller.item!.menu!
+    controller.menuNeedsUpdate(noInputMenu)
+    precondition(noInputMenu.items.contains { $0.title == "本次最高输入  —" })
+
+    controller.update(Reading(data: [:]))
+    var nine = idle
+    nine["PowerTelemetryData"] = ["SystemPowerIn": 9000]
+    controller.update(Reading(data: nine))
+    precondition(controller.sessionPeak == 9)
+    precondition(defaults.object(forKey: Session.peakWatts) as? Double == 9)
 
     for state: Properties in [[:], ["ExternalConnected": false],
                               ["ExternalConnected": false, "IsCharging": true]] {
@@ -379,9 +484,25 @@ if CommandLine.arguments.contains("--check") {
         controller.update(Reading(data: state))
         precondition(controller.item == nil && controller.timer == nil)
     }
+
+    let previewSuite = "ChargeWatt.PreviewCheck." + UUID().uuidString
+    let previewDefaults = UserDefaults(suiteName: previewSuite)!
+    let previewController = Controller(defaults: previewDefaults)
+    previewController.preview = 42
+    previewController.update(previewController.currentReading())
+    precondition(previewController.sessionPeak == 42)
+    previewController.previewPeak = 55
+    previewController.update(previewController.currentReading())
+    precondition(previewController.sessionPeak == 55)
+    precondition(previewDefaults.object(forKey: Session.active) == nil)
+    precondition(previewDefaults.object(forKey: Session.peakWatts) == nil)
+    previewController.timer?.invalidate()
+    if let item = previewController.item { NSStatusBar.system.removeStatusItem(item) }
+    previewDefaults.removePersistentDomain(forName: previewSuite)
+
     let live = Reading(data: readBattery())
     controller.refresh()
-    print("模拟测试通过", live.title, live.lines,
+    print("模拟测试通过", live.title, live.lines(peak: controller.sessionPeak),
           "菜单栏", controller.item?.button?.attributedTitle.string ?? "隐藏")
     defaults.removePersistentDomain(forName: suite)
     exit(0)
