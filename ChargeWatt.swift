@@ -105,13 +105,25 @@ enum Position {
     }
 }
 
+enum Appearance {
+    static let showPlugIcon = "ShowPlugIcon"
+}
+
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let defaults: UserDefaults
     var preview: Int?
     var previewCharging = false
     var item: NSStatusItem?
     var timer: Timer?
     var source: CFRunLoopSource?
     var shown: Reading?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+    }
+
+    var showPlugIcon: Bool { defaults.bool(forKey: Appearance.showPlugIcon) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         source = IOPSNotificationCreateRunLoopSource({ context in
@@ -159,13 +171,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return Reading(data: data)
     }
     func refresh() { update(currentReading()) }
-    func update(_ reading: Reading) {
+    func plugImage() -> NSImage? {
+        guard showPlugIcon else { return nil }
+        let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        let image = NSImage(systemSymbolName: "powerplug.portrait.fill", accessibilityDescription: "充电器输入")?
+            .withSymbolConfiguration(configuration)
+            ?? NSImage(systemSymbolName: "powerplug.fill", accessibilityDescription: "充电器输入")?
+                .withSymbolConfiguration(configuration)
+        image?.isTemplate = true
+        return image
+    }
+    func update(_ reading: Reading, forceAppearance: Bool = false) {
         shown = reading
         guard reading.externalPower else {
             timer?.invalidate()
             timer = nil
             if let item {
-                let defaults = UserDefaults.standard
                 let saved = defaults.object(forKey: Position.key)
                 NSStatusBar.system.removeStatusItem(item)
                 if defaults.object(forKey: Position.key) == nil, let saved {
@@ -176,18 +197,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if item == nil {
-            Position.seed(.standard)
+            Position.seed(defaults)
             let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             status.autosaveName = Position.name
-            if let button = status.button {
-                let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-                let image = NSImage(systemSymbolName: "powerplug.fill", accessibilityDescription: "充电器输入")?
-                    .withSymbolConfiguration(configuration)
-                image?.isTemplate = true
-                button.image = image
-                button.imagePosition = .imageLeading
-                button.imageHugsTitle = true
-            }
             let menu = NSMenu()
             menu.autoenablesItems = false
             menu.delegate = self
@@ -198,16 +210,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             RunLoop.main.add(ticker, forMode: .common)
             timer = ticker
         }
+        guard let item, let button = item.button else { return }
         let title = reading.title
-        guard let item, let button = item.button, button.attributedTitle.string != title else { return }
+        guard forceAppearance || button.attributedTitle.string != title else { return }
         // Keep the native button rendering path. Custom subviews trigger continuous snapshots.
         let text = NSAttributedString(string: title, attributes: [
             .foregroundColor: NSColor.labelColor,
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         ])
-        let imageWidth = button.image?.size.width ?? 0
-        let width = ceil(imageWidth + text.size().width) + 1
+        let image = plugImage()
+        // The native status-item cell reserves a square for the symbol and one point of cell inset.
+        let imageWidth = image.map { max($0.size.width, $0.size.height) } ?? 0
+        let width = ceil(imageWidth + text.size().width) + (image == nil ? 0 : 1)
         if item.length != width { item.length = width }
+        button.image = image
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
         button.attributedTitle = text
     }
 
@@ -217,11 +235,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = true
         }
         menu.addItem(.separator())
+        let icon = menu.addItem(withTitle: "显示插头图标", action: #selector(togglePlugIcon), keyEquivalent: "")
+        icon.isEnabled = preview == nil
+        icon.target = self
+        icon.state = showPlugIcon ? .on : .off
         let login = menu.addItem(withTitle: "登录时启动（下次登录生效）", action: #selector(toggle), keyEquivalent: "")
         login.isEnabled = preview == nil
         login.target = self
         login.state = Login.enabled ? .on : .off
         menu.addItem(withTitle: "退出 ChargeWatt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc func togglePlugIcon() {
+        guard preview == nil else { return }
+        defaults.set(!showPlugIcon, forKey: Appearance.showPlugIcon)
+        update(shown ?? currentReading(), forceAppearance: true)
     }
 
     @objc func toggle() {
@@ -232,7 +260,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 let args = CommandLine.arguments
-let controller = Controller()
+var controller = Controller()
 if let index = args.firstIndex(of: "--preview") {
     guard args.indices.contains(index + 1) else { exit(2) }
     let value = args[index + 1]
@@ -246,12 +274,12 @@ let app = NSApplication.shared
 if CommandLine.arguments.contains("--check") {
     let suite = "ChargeWatt.Check." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
+    controller = Controller(defaults: defaults)
     Position.seed(defaults)
     precondition(defaults.float(forKey: Position.key) == 180)
     defaults.set(375, forKey: Position.key)
     Position.seed(defaults)
     precondition(defaults.integer(forKey: Position.key) == 375)
-    defaults.removePersistentDomain(forName: suite)
     let idle: Properties = [
         "ExternalConnected": true, "BatteryInstalled": true,
         "IsCharging": false, "FullyCharged": false,
@@ -263,19 +291,37 @@ if CommandLine.arguments.contains("--check") {
     precondition(title.string == "13W" && controller.timer?.isValid == true)
     precondition(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .labelColor)
     let button = controller.item!.button!
-    let image = button.image!
-    precondition(image.isTemplate)
-    precondition(button.imagePosition == .imageLeading)
-    precondition(button.imageHugsTitle)
-    precondition(controller.item?.length == ceil(image.size.width + title.size().width) + 1)
+    precondition(button.image == nil)
+    precondition(controller.item?.length == ceil(title.size().width))
     precondition(controller.item?.autosaveName == Position.name)
     let menu = controller.item!.menu!
     controller.menuNeedsUpdate(menu)
     precondition(menu.items.first?.title == "充电器输入  13.4 W")
     precondition(menu.items.contains { $0.title == "电量  90% · 未充电" })
     precondition(!menu.items.contains { $0.title.hasPrefix("电池充入") })
-    precondition(!menu.autoenablesItems && menu.items.filter { $0.action != nil }.count == 2)
+    precondition(!menu.autoenablesItems && menu.items.filter { $0.action != nil }.count == 3)
     precondition(menu.items.first?.isEnabled == true && menu.items.first?.action == nil)
+    precondition(menu.items.first { $0.title == "显示插头图标" }?.state == .off)
+
+    controller.togglePlugIcon()
+    let image = button.image!
+    precondition(image.isTemplate)
+    precondition(button.imagePosition == .imageLeading)
+    precondition(button.imageHugsTitle)
+    precondition(button.attributedTitle.string == "13W")
+    precondition(controller.item?.length == ceil(max(image.size.width, image.size.height) + title.size().width) + 1)
+    controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first { $0.title == "显示插头图标" }?.state == .on)
+
+    controller.togglePlugIcon()
+    precondition(button.image == nil)
+    precondition(controller.item?.length == ceil(title.size().width))
+    controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first { $0.title == "显示插头图标" }?.state == .off)
+    controller.preview = 42
+    controller.menuNeedsUpdate(menu)
+    precondition(menu.items.first { $0.title == "显示插头图标" }?.isEnabled == false)
+    controller.preview = nil
 
     var charging = idle
     charging["IsCharging"] = true
@@ -337,6 +383,7 @@ if CommandLine.arguments.contains("--check") {
     controller.refresh()
     print("模拟测试通过", live.title, live.lines,
           "菜单栏", controller.item?.button?.attributedTitle.string ?? "隐藏")
+    defaults.removePersistentDomain(forName: suite)
     exit(0)
 }
 app.delegate = controller

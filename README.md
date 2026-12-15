@@ -4,7 +4,7 @@
 <h1 align="center">ChargeWatt</h1>
 <p align="center">
   <b>看一眼菜单栏，就知道充电器正在送进来多少瓦。</b><br>
-  接电即显示 · 插头图标 · 原生 Swift · 无第三方依赖
+  默认紧凑瓦数 · 可选插头图标 · 原生 Swift · 无第三方依赖
 </p>
 
 <p align="center">
@@ -19,14 +19,14 @@
 </p>
 
 <p align="center">
-  <img src="artwork/menu-bar.png" width="800" alt="ChargeWatt 真实截图合成：菜单栏插头图标加 55W 紧邻系统电池图标，展开菜单显示充电器输入 55.0 W、电量 90% · 充电中、电池充入 42.0 W、约 60 分钟充满">
-  <br><sub>真实截图合成：<code>--preview 55 --preview-charging</code> 预览场景（充电中）</sub>
+  <img src="artwork/menu-bar.png" width="800" alt="ChargeWatt 当前构建真实截图：菜单栏默认只显示紧凑的 42W，紧邻系统电池图标">
+  <br><sub>当前构建截图：默认不显示插头图标，只保留紧凑瓦数</sub>
 </p>
 
 ## 功能
 
 - **显示充电器的实际输入功率。** 只要接着外部电源就显示，不管电池是在充电、已充满还是暂停充电；拔掉电源才隐藏。它读的是系统遥测里的整机输入（`SystemPowerIn`），包含屏幕和芯片的耗电，不是电池端功率，也不是充电器的额定瓦数。
-- **插头图标。** 数字前有一个插头小图标，提示这是「充电头正在输入多少」，而不是「有多少充进了电池」。菜单栏只显示整数瓦。
+- **默认只显示紧凑瓦数。** 菜单栏不显示插头图标，宽度按文字实际排版收紧；需要时可在菜单里勾选「显示插头图标」，立即切换为竖向插头 + 瓦数。
 - **点开看详情。** 展开菜单能看到带小数的整机输入、电量与状态；正在充电时，再额外显示电池端实际充入的功率和预计充满时间。
 - **低占用。** 接电时约每 4 秒刷新一次，数值没变就不重绘；拔电后移除状态项和定时器，只等待系统通知。没有 Dock 图标。
 
@@ -43,11 +43,23 @@ make check
 make install
 ```
 
-应用会安装到 `~/Applications/ChargeWatt.app` 并启动。**只要接着电源，菜单栏电池图标左侧就会出现插头图标和瓦数；拔掉电源自动隐藏。** 更新时在项目目录运行 `git pull --ff-only && make install`。
+应用会安装到 `~/Applications/ChargeWatt.app` 并启动。**只要接着电源，菜单栏电池图标左侧就会出现紧凑瓦数；拔掉电源自动隐藏。** 更新时在项目目录运行 `git pull --ff-only && make install`。
 
 ## 使用
 
-点击瓦数查看打开菜单时的读数：菜单栏取整显示，菜单里保留一位小数和更多细节。勾选「登录时启动」后，下次登录由用户级 LaunchAgent 启动应用。取消勾选会删除登录项，当前进程继续运行。选择「退出 ChargeWatt」可结束本次运行。
+点击瓦数查看打开菜单时的读数：菜单栏取整显示，菜单里保留一位小数和更多细节。菜单里的「显示插头图标」默认关闭，勾选后会立即在数字前显示竖向插头；偏好保存在 `ShowPlugIcon`，重启后仍会保留。勾选「登录时启动」后，下次登录由用户级 LaunchAgent 启动应用。取消勾选会删除登录项，当前进程继续运行。选择「退出 ChargeWatt」可结束本次运行。
+
+<p align="center">
+  <img src="artwork/menu.png" width="560" alt="ChargeWatt 当前构建真实截图：默认无插头图标，菜单显示充电器输入 55.0 W、电量 90% · 充电中、电池充入 42.0 W、约 60 分钟充满，显示插头图标未勾选">
+  <br><sub>默认状态：菜单栏只有瓦数；展开后可见充电器输入与仅充电时出现的电池端功率</sub>
+</p>
+
+需要图标时，勾选「显示插头图标」即可，无需重启：
+
+<p align="center">
+  <img src="artwork/menu-with-icon.png" width="560" alt="ChargeWatt 当前构建真实截图：菜单栏显示竖向插头图标和 55W，菜单里显示插头图标已勾选">
+  <br><sub>可选状态：竖向模板插头 + 紧凑瓦数</sub>
+</p>
 
 <details>
 <summary><b>如何控制自启或预览菜单？</b></summary>
@@ -67,7 +79,7 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 | `"$BIN" --preview 0` | 模拟拔掉电源后隐藏 |
 | `"$BIN" --preview live --rebuild --show-menu` | 使用真实读数，移除并重建状态项，并展开菜单 |
 
-预览是单独的进程，不会改动真实电源状态。如果正式应用已显示，先退出它可避免重复图标。预览禁用登录项开关，约 100 秒后退出，也可按 Ctrl-C 提前结束。用 `open -g ~/Applications/ChargeWatt.app` 恢复正式运行。
+预览是单独的进程，不会改动真实电源状态。如果正式应用已显示，先退出它可避免重复图标。预览禁用登录项和插头图标开关，约 100 秒后退出，也可按 Ctrl-C 提前结束。用 `open -g ~/Applications/ChargeWatt.app` 恢复正式运行。
 
 </details>
 
@@ -80,7 +92,7 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 
 ### 本机实测
 
-**当前版本（1.1，带插头图标）单独复测** · macOS 27.3、Apple Silicon，真实状态为「90% · AC 接入未充电」，连续 60 秒：累计 CPU 时间增加 **0.04 秒**，平均约占单核 **0.066%**，常驻内存（`ps` RSS）约 **9–15 MiB**（系统压缩内存波动）。之前 1.0 在真实充电状态下的 60 秒测试为 0.067%、物理内存 13.2 MiB，两种状态占用相当。
+**当前版本（1.2，默认无图标）单独复测** · macOS 27.3、Apple Silicon，真实状态为「90% · AC 接入未充电」，连续 60 秒：累计 CPU 时间从 `0:00.57` 增加到 `0:00.60`，即 **+0.03 秒**，平均约占单核 **0.050%**；`ps` RSS 从 **13,088 KiB** 变为 **13,184 KiB**（约 **12.8–12.9 MiB**）。测试期间使用 `caffeinate` 防止休眠，进程始终只有 1 个。
 
 下表来自较早一次 **60 秒同步采样**。当时运行的是 ChargeWatt 早期原生标题版，Stats 合计包含主进程和 WidgetsExtension。
 
@@ -113,7 +125,7 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 1. **判断是否接着电源。** 启动、唤醒或收到电源通知时，通过 IOKit 读取 `AppleSmartBattery`。只要 `ExternalConnected` 为真就创建状态项和刷新定时器，不再要求 `IsCharging`；拔电后移除状态项和定时器。
 2. **读取充电器输入功率。** 优先取 `PowerTelemetryData.SystemPowerIn`（毫瓦，除以 1000 得瓦）。缺失或异常时，用 `SystemLoad` 加上充电中的电池功率作为回退；绝不拿适配器额定 `Watts` 冒充实际输入。都没有时显示「— W」。
 3. **读取电池端功率（仅详情里展示）。** 只有确认正在充电时才计算：电压（mV）× 瞬时电流（mA）÷ 1,000,000 得到瓦数；若数值缺失、非正或越界，依次尝试 `PowerTelemetryData.BatteryPower` 和 `BatteryData.BatteryPower`。
-4. **按需更新界面。** 用 AppKit 原生按钮（模板插头图标 + 等宽数字标题）显示，不接受任何自定义子视图。只有显示内容变化时才更新标题，不启动外部命令。菜单内容复用最近一次实际显示的读数，打开菜单时不会跳数。
+4. **按需更新界面。** 用 AppKit 原生按钮的 `attributedTitle` 显示等宽数字，不接受任何自定义子视图。默认无图标，宽度为 `ceil(text.width)`；可选图标使用 `powerplug.portrait.fill`（缺失时回退 `powerplug.fill`）、11 pt semibold 模板图像，宽度按原生单元格所需空间计算。只有显示内容变化时才更新，不启动外部命令。菜单内容复用最近一次实际显示的读数，打开菜单时不会跳数。
 
 ## 常见问题
 
@@ -139,7 +151,14 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 </details>
 
 <details>
-<summary><b>拔掉电源后为什么图标消失了？</b></summary>
+<summary><b>插头图标去哪里了？如何开启？</b></summary>
+
+1.2 起默认只显示紧凑瓦数，不再自动显示插头。点开菜单勾选「显示插头图标」即可立即启用竖向插头；偏好会保存，下次启动继续生效。取消勾选即可恢复最窄的无图标状态。
+
+</details>
+
+<details>
+<summary><b>拔掉电源后为什么瓦数消失了？</b></summary>
 
 用电池供电时没有「充电器输入」可言，应用会移除状态项并停掉定时器，等系统电源通知再恢复，这样不占菜单栏空间也不耗电。
 
@@ -155,7 +174,7 @@ BIN="$HOME/Applications/ChargeWatt.app/Contents/MacOS/ChargeWatt"
 <details>
 <summary><b>ChargeWatt 自己耗电多少？</b></summary>
 
-目前只有 CPU、内存和唤醒数据，无法据此准确换算耗电量。当前版本实测 60 秒 CPU 时间只增加 0.04 秒。拔电后进程仍会接收电源和唤醒通知，因此偶尔会有活动。
+目前只有 CPU、内存和唤醒数据，无法据此准确换算耗电量。当前版本实测 60 秒 CPU 时间只增加 0.03 秒。拔电后进程仍会接收电源和唤醒通知，因此偶尔会有活动。
 
 </details>
 
@@ -186,7 +205,17 @@ make uninstall
 
 ## 开发与验证
 
-核心代码在 [ChargeWatt.swift](ChargeWatt.swift)。`make build` 构建本地签名的优化版本，`make check` 验证输入功率读取与回退、电池端功率回退、菜单文案、图标与宽度、隐藏与重建，并打印当前电池读数。
+核心代码在 [ChargeWatt.swift](ChargeWatt.swift)。`make build` 构建本地签名的优化版本，`make check` 验证输入功率读取与回退、电池端功率回退、菜单文案、图标开关与宽度、隐藏与重建，并打印当前电池读数。
+
+本机在 macOS 27.3、Retina @2x 下对 `42W` 预览状态做了像素测量（可见内容宽，不含系统项间距）：
+
+| 版本与状态 | 内容宽度 | 到系统电池图标左缘的间隙 |
+| --- | ---: | ---: |
+| 1.1 · 默认横向插头 | 92 px / 46.0 pt | 33 px / 16.5 pt |
+| 1.2 · 默认无图标 | 57 px / 28.5 pt | 34 px / 17.0 pt |
+| 1.2 · 可选竖向插头 | 81 px / 40.5 pt | 37 px / 18.5 pt |
+
+无图标状态比 1.1 少占约 35 px（17.5 pt）；竖向插头开启后仍比 1.1 窄约 11 px（5.5 pt）。截图放大检查确认 `42W` 的 `W` 没有被裁切。
 
 复测时关闭菜单，等待进程稳定，间隔 60 秒运行两次以下命令，对照累计 CPU 时间 `TIME`。
 
@@ -194,4 +223,4 @@ make uninstall
 ps -o pid,%cpu,rss,time -p "$(pgrep -x ChargeWatt)"
 ```
 
-在 macOS 27.3 上，给状态栏按钮添加文本子视图曾触发持续快照重绘。当前使用原生模板图标和 `attributedTitle`。修改显示逻辑后，可用活动监视器的「取样进程」检查是否再次出现持续重绘。
+在 macOS 27.3 上，给状态栏按钮添加文本子视图曾触发持续快照重绘。当前只使用原生 `attributedTitle` 和可选的模板图标，没有自定义子视图。修改显示逻辑后，可用活动监视器的「取样进程」检查是否再次出现持续重绘。
